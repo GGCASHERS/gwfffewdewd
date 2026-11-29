@@ -1,5 +1,5 @@
 -- =========================================================
--- FLY v1.4 — полёт с 3 байпасами + скорость в меню + mini-кнопка FLY
+-- FLY v1.5 — полёт с 3 байпасами + высокая скорость + mini-кнопка FLY
 -- =========================================================
 
 if _G.__FLY_LOADED then
@@ -78,17 +78,23 @@ print("[FLY] MovementController найден")
 -- =========================================================
 local Config = {
     ENABLED        = false,
-    FLY_SPEED      = 30,
-    FLY_UP_SPEED   = 20,
-    FLY_DOWN_SPEED = 25,
+    FLY_SPEED      = 80,
+    FLY_UP_SPEED   = 55,
+    FLY_DOWN_SPEED = 65,
     STEP_MAX       = 0.5,
     USE_GLIDING_BP = true,
     USE_DESYNC_BP  = false,
     AUTO_TEST      = true,
 }
 
+local function syncVerticalSpeeds()
+    Config.FLY_UP_SPEED   = math.max(10, math.floor(Config.FLY_SPEED * 0.7))
+    Config.FLY_DOWN_SPEED = math.max(10, math.floor(Config.FLY_SPEED * 0.85))
+end
+syncVerticalSpeeds()
+
 -- =========================================================
--- 2. ВВОД (движение + клавиши)
+-- 2. ВВОД (клавиатура ПК + мобильный джойстик / MoveDirection)
 -- =========================================================
 local Input = {w=false, a=false, s=false, d=false, space=false, shift=false}
 
@@ -115,6 +121,15 @@ local connKeyEnded = UIS.InputEnded:Connect(function(i, gp)
     elseif k == Enum.KeyCode.LeftShift then Input.shift = false
     end
 end)
+
+local function getMobileMoveVector()
+    local char = LP.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if hum and hum.MoveDirection.Magnitude > 0.05 then
+        return hum.MoveDirection
+    end
+    return Vector3.zero
+end
 
 -- =========================================================
 -- 3. БАЙПАСЫ
@@ -192,16 +207,36 @@ MovementController.tick = function(state, world, input)
     if Input.d then move += right end
     if Input.a then move -= right end
 
-    local vy = 0
-    if Input.space then vy = Config.FLY_UP_SPEED end
-    if Input.shift then vy = -Config.FLY_DOWN_SPEED end
-
     local horiz = Vector3.new(move.X, 0, move.Z)
-    if horiz.Magnitude > 0 then
-        horiz = horiz.Unit * Config.FLY_SPEED
+    if horiz.Magnitude < 0.05 then
+        local mobDir = getMobileMoveVector()
+        if mobDir.Magnitude > 0.05 then
+            horiz = Vector3.new(mobDir.X, 0, mobDir.Z)
+            -- На мобильном джойстике наклон вперёд/назад плавно поднимает/опускает при полёте
+            if math.abs(look.Y) > 0.15 then
+                local forwardDot = mobDir:Dot(Vector3.new(look.X, 0, look.Z).Unit)
+                if math.abs(forwardDot) > 0.25 then
+                    horiz += Vector3.new(0, forwardDot * look.Y * 0.85, 0)
+                end
+            end
+        end
     end
 
-    local targetVel = Vector3.new(horiz.X, vy, horiz.Z)
+    local vy = 0
+    if Input.space then
+        vy = Config.FLY_UP_SPEED
+    elseif Input.shift then
+        vy = -Config.FLY_DOWN_SPEED
+    elseif horiz.Y ~= 0 then
+        vy = horiz.Y * Config.FLY_SPEED
+    end
+
+    local hFlat = Vector3.new(horiz.X, 0, horiz.Z)
+    if hFlat.Magnitude > 0 then
+        hFlat = hFlat.Unit * Config.FLY_SPEED
+    end
+
+    local targetVel = Vector3.new(hFlat.X, vy, hFlat.Z)
     if bp1.active then
         targetVel = Vector3.new(
             math.clamp(targetVel.X, -Config.STEP_MAX, Config.STEP_MAX),
@@ -236,7 +271,7 @@ local testConn = RunService.Heartbeat:Connect(function()
 end)
 
 -- =========================================================
--- 7. МЕНЮ (перетаскиваемое + скорость + mini-кнопка FLY при закрытии)
+-- 7. МЕНЮ (перетаскиваемое + скорость + mini-кнопка FLY)
 -- =========================================================
 local playerGui = LP:WaitForChild("PlayerGui")
 local old = playerGui:FindFirstChild("FlyMenu")
@@ -250,27 +285,27 @@ gui.DisplayOrder = 999
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.Parent = playerGui
 
--- Маленькая перетаскиваемая кнопка FLY (показывается, когда основное меню закрыто)
+-- Перетаскиваемый блок mini-кнопки FLY (показывается, когда меню свёрнуто)
 local miniHolder = Instance.new("Frame")
 miniHolder.Name = "MiniFlyHolder"
-miniHolder.Size = UDim2.new(0, 84, 0, 38)
-miniHolder.Position = UDim2.new(0, 16, 0.5, -19)
+miniHolder.Size = UDim2.new(0, 96, 0, 42)
+miniHolder.Position = UDim2.new(0, 16, 0.5, -21)
 miniHolder.BackgroundTransparency = 1
+miniHolder.Active = false
 miniHolder.Visible = false
-miniHolder.Active = true
 miniHolder.ZIndex = 25
 miniHolder.Parent = gui
 
 local miniFlyBtn = Instance.new("TextButton")
 miniFlyBtn.Name = "MiniFlyBtn"
-miniFlyBtn.Size = UDim2.new(0, 56, 1, 0)
+miniFlyBtn.Size = UDim2.new(0, 64, 1, 0)
 miniFlyBtn.Position = UDim2.new(0, 0, 0, 0)
 miniFlyBtn.BackgroundColor3 = Color3.fromRGB(180, 60, 60)
 miniFlyBtn.BorderSizePixel = 0
 miniFlyBtn.Font = Enum.Font.GothamBold
 miniFlyBtn.TextSize = 12
 miniFlyBtn.TextColor3 = Color3.new(1, 1, 1)
-miniFlyBtn.Text = "FLY"
+miniFlyBtn.Text = "FLY OFF"
 miniFlyBtn.Active = true
 miniFlyBtn.ZIndex = 26
 miniFlyBtn.Parent = miniHolder
@@ -281,12 +316,12 @@ miniStroke.Thickness = 1
 
 local miniReopenBtn = Instance.new("TextButton")
 miniReopenBtn.Name = "MiniReopenBtn"
-miniReopenBtn.Size = UDim2.new(0, 24, 1, 0)
-miniReopenBtn.Position = UDim2.new(0, 60, 0, 0)
+miniReopenBtn.Size = UDim2.new(0, 28, 1, 0)
+miniReopenBtn.Position = UDim2.new(0, 68, 0, 0)
 miniReopenBtn.BackgroundColor3 = Color3.fromRGB(45, 45, 70)
 miniReopenBtn.BorderSizePixel = 0
 miniReopenBtn.Font = Enum.Font.GothamBold
-miniReopenBtn.TextSize = 13
+miniReopenBtn.TextSize = 14
 miniReopenBtn.TextColor3 = Color3.fromRGB(220, 220, 255)
 miniReopenBtn.Text = "≡"
 miniReopenBtn.Active = true
@@ -294,7 +329,7 @@ miniReopenBtn.ZIndex = 26
 miniReopenBtn.Parent = miniHolder
 Instance.new("UICorner", miniReopenBtn).CornerRadius = UDim.new(0, 8)
 
--- Корневой фрейм меню (появляется строго посередине экрана)
+-- Корневой фрейм меню
 local MENU_W, MENU_H = 280, 274
 local frame = Instance.new("Frame")
 frame.Name = "Root"
@@ -313,7 +348,7 @@ local stroke = Instance.new("UIStroke", frame)
 stroke.Color = Color3.fromRGB(90, 90, 140)
 stroke.Thickness = 1
 
--- Шапка меню (за неё перетаскиваем)
+-- Шапка меню (перетаскиваем за неё)
 local header = Instance.new("Frame")
 header.Name = "Header"
 header.Size = UDim2.new(1, 0, 0, 32)
@@ -328,7 +363,7 @@ local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, -40, 1, 0)
 title.Position = UDim2.new(0, 10, 0, 0)
 title.BackgroundTransparency = 1
-title.Text = "FLY v1.4 — 3 байпаса"
+title.Text = "FLY v1.5 — 3 байпаса"
 title.TextColor3 = Color3.fromRGB(220, 220, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Font = Enum.Font.GothamBold
@@ -405,7 +440,7 @@ speedLabel.BackgroundTransparency = 1
 speedLabel.Font = Enum.Font.GothamBold
 speedLabel.TextSize = 12
 speedLabel.TextColor3 = Color3.fromRGB(220, 220, 255)
-speedLabel.Text = "Скорость: 30"
+speedLabel.Text = "Скорость: 80"
 speedLabel.ZIndex = 13
 speedLabel.Parent = speedRow
 
@@ -448,7 +483,7 @@ status.TextColor3 = Color3.fromRGB(150, 150, 190)
 status.TextSize = 11
 status.Font = Enum.Font.Code
 status.TextXAlignment = Enum.TextXAlignment.Left
-status.Text = "F вкл | W/S A/D | Space/Shift"
+status.Text = "F вкл | WASD / Джойстик | Space/Shift"
 
 local function upd()
     speedLabel.Text = "Скорость: " .. tostring(Config.FLY_SPEED)
@@ -488,25 +523,19 @@ miniReopenBtn.Activated:Connect(function()
     setMenuClosed(false)
 end)
 
-miniFlyBtn.Activated:Connect(function()
-    setFlyEnabled(not Config.ENABLED)
-end)
-
 toggle.Activated:Connect(function()
     setFlyEnabled(not Config.ENABLED)
 end)
 
 speedMinus.Activated:Connect(function()
-    Config.FLY_SPEED = math.max(5, Config.FLY_SPEED - 5)
-    Config.FLY_UP_SPEED = math.max(5, math.floor(Config.FLY_SPEED * 0.65))
-    Config.FLY_DOWN_SPEED = math.max(5, math.floor(Config.FLY_SPEED * 0.8))
+    Config.FLY_SPEED = math.max(10, Config.FLY_SPEED - 10)
+    syncVerticalSpeeds()
     upd()
 end)
 
 speedPlus.Activated:Connect(function()
-    Config.FLY_SPEED = math.min(150, Config.FLY_SPEED + 5)
-    Config.FLY_UP_SPEED = math.max(5, math.floor(Config.FLY_SPEED * 0.65))
-    Config.FLY_DOWN_SPEED = math.max(5, math.floor(Config.FLY_SPEED * 0.8))
+    Config.FLY_SPEED = math.min(300, Config.FLY_SPEED + 10)
+    syncVerticalSpeeds()
     upd()
 end)
 
@@ -534,9 +563,9 @@ end)
 
 local statusConn = RunService.Heartbeat:Connect(function()
     if not frame.Visible then return end
-    status.Text = string.format("hp:%s | pos:%s",
+    status.Text = string.format("hp:%s | spd:%d",
         tostring(rawget(State, "health")),
-        tostring(rawget(State, "pos")))
+        Config.FLY_SPEED)
 end)
 
 -- =========================================================
@@ -544,16 +573,17 @@ end)
 -- =========================================================
 local function makeDraggable(dragHandle, targetFrame, onTap)
     local dragging = false
-    local dragInput = nil
+    local activeInput = nil
     local dragStart = nil
     local startPos = nil
     local movedDist = 0
 
     local c1 = dragHandle.InputBegan:Connect(function(inp)
+        if activeInput then return end
         if inp.UserInputType == Enum.UserInputType.MouseButton1
         or inp.UserInputType == Enum.UserInputType.Touch then
             dragging = true
-            dragInput = inp
+            activeInput = inp
             dragStart = inp.Position
             startPos = targetFrame.Position
             movedDist = 0
@@ -561,21 +591,22 @@ local function makeDraggable(dragHandle, targetFrame, onTap)
             local endConn
             endConn = inp.Changed:Connect(function()
                 if inp.UserInputState == Enum.UserInputState.End then
-                    if dragging and dragInput == inp then
+                    local wasTap = dragging and activeInput == inp and movedDist < 10
+                    if activeInput == inp then
                         dragging = false
-                        dragInput = nil
-                        if onTap and movedDist < 12 then
-                            onTap()
-                        end
+                        activeInput = nil
                     end
                     if endConn then endConn:Disconnect() end
+                    if wasTap and onTap then
+                        onTap()
+                    end
                 end
             end)
         end
     end)
 
     local c2 = UIS.InputChanged:Connect(function(inp)
-        if dragging and inp == dragInput and dragStart and startPos then
+        if dragging and inp == activeInput and dragStart and startPos then
             if inp.UserInputType == Enum.UserInputType.MouseMovement
             or inp.UserInputType == Enum.UserInputType.Touch then
                 local delta = inp.Position - dragStart
@@ -618,4 +649,4 @@ _G.__FLY_CLEANUP = function()
     _G.__FLY_LOADED = false
 end
 
-print("[FLY] загружено. -/+ меняют скорость, × закрывает меню в мини-кнопку FLY.")
+print("[FLY] v1.5 загружен. Нажмите на FLY в мини-кнопке для вкл/выкл, тяните за шапку или кнопку.")
