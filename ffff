@@ -1,6 +1,5 @@
 -- =========================================================
--- FLY v1 — полёт с 3 байпасами + перетаскиваемое меню
--- Для сервер-авторитетной игры (Bloxd-like)
+-- FLY v1.3 — полёт с 3 байпасами + надёжная кнопка для телефона + центр экрана
 -- =========================================================
 
 if _G.__FLY_LOADED then
@@ -79,12 +78,12 @@ print("[FLY] MovementController найден")
 -- =========================================================
 local Config = {
     ENABLED        = false,
-    FLY_SPEED      = 30,      -- горизонтальная
-    FLY_UP_SPEED   = 20,      -- вверх
-    FLY_DOWN_SPEED = 25,      -- вниз
-    STEP_MAX       = 0.5,     -- макс. vel за тик (для байпаса 1)
-    USE_GLIDING_BP = true,    -- байпас 2: gliding = true
-    USE_DESYNC_BP  = false,   -- байпас 3: спуф pos
+    FLY_SPEED      = 30,
+    FLY_UP_SPEED   = 20,
+    FLY_DOWN_SPEED = 25,
+    STEP_MAX       = 0.5,
+    USE_GLIDING_BP = true,
+    USE_DESYNC_BP  = false,
     AUTO_TEST      = true,
 }
 
@@ -93,7 +92,7 @@ local Config = {
 -- =========================================================
 local Input = {w=false, a=false, s=false, d=false, space=false, shift=false}
 
-UIS.InputBegan:Connect(function(i, gp)
+local connKeyBegan = UIS.InputBegan:Connect(function(i, gp)
     if gp then return end
     local k = i.KeyCode
     if k == Enum.KeyCode.W then Input.w = true
@@ -105,7 +104,7 @@ UIS.InputBegan:Connect(function(i, gp)
     end
 end)
 
-UIS.InputEnded:Connect(function(i, gp)
+local connKeyEnded = UIS.InputEnded:Connect(function(i, gp)
     if gp then return end
     local k = i.KeyCode
     if k == Enum.KeyCode.W then Input.w = false
@@ -177,16 +176,15 @@ end
 local Camera = workspace.CurrentCamera
 
 MovementController.tick = function(state, world, input)
-    -- Сначала оригинал (обычное движение — нужно, чтобы анимации/состояния работали)
     local ok, err = pcall(origTick, state, world, input)
     if not ok then warn("[FLY] origTick:", err) end
 
     if not Config.ENABLED then return end
     if rawget(state, "dead") then return end
 
-    -- Направление движения по камере
-    local look = Camera.CFrame.LookVector
-    local right = Camera.CFrame.RightVector
+    local cam = workspace.CurrentCamera or Camera
+    local look = cam.CFrame.LookVector
+    local right = cam.CFrame.RightVector
 
     local move = Vector3.zero
     if Input.w then move += look end
@@ -194,18 +192,15 @@ MovementController.tick = function(state, world, input)
     if Input.d then move += right end
     if Input.a then move -= right end
 
-    -- Вертикаль: Space вверх, Shift вниз (или без — если ничего не нажато, висим)
     local vy = 0
     if Input.space then vy = Config.FLY_UP_SPEED end
     if Input.shift then vy = -Config.FLY_DOWN_SPEED end
 
-    -- Горизонталь
     local horiz = Vector3.new(move.X, 0, move.Z)
     if horiz.Magnitude > 0 then
         horiz = horiz.Unit * Config.FLY_SPEED
     end
 
-    -- БАЙПАС 1: ограничиваем vel по компонентам (сервер не видит "прыжок")
     local targetVel = Vector3.new(horiz.X, vy, horiz.Z)
     if bp1.active then
         targetVel = Vector3.new(
@@ -217,18 +212,15 @@ MovementController.tick = function(state, world, input)
 
     state.vel = targetVel
 
-    -- Отключаем гравитацию в state
     if rawget(state, "onGround") ~= nil then
         state.onGround = false
     end
 
-    -- БАЙПАС 2: gliding = true (сервер разрешает вертикаль)
     if bp2.active then
         if rawget(state, "gliding") ~= nil then state.gliding = true end
         if rawget(state, "slowFalling") ~= nil then state.slowFalling = true end
     end
 
-    -- БАЙПАС 3: спуф pos вверх (накопительный)
     if bp3.active and typeof(rawget(state, "pos")) == "Vector3" then
         state.pos += Vector3.new(0, 0.05, 0)
     end
@@ -244,7 +236,7 @@ local testConn = RunService.Heartbeat:Connect(function()
 end)
 
 -- =========================================================
--- 7. МЕНЮ (перетаскиваемое)
+-- 7. МЕНЮ (перетаскиваемое + надёжная кнопка для телефона + центр)
 -- =========================================================
 local playerGui = LP:WaitForChild("PlayerGui")
 local old = playerGui:FindFirstChild("FlyMenu")
@@ -254,17 +246,68 @@ local gui = Instance.new("ScreenGui")
 gui.Name = "FlyMenu"
 gui.ResetOnSpawn = false
 gui.IgnoreGuiInset = true
+gui.DisplayOrder = 999
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.Parent = playerGui
 
--- Корневой фрейм
+-- Контейнер мобильной кнопки + ручки перетаскивания
+local mobHolder = Instance.new("Frame")
+mobHolder.Name = "MobileHolder"
+mobHolder.Size = UDim2.new(0, 74, 0, 44)
+mobHolder.Position = UDim2.new(0, 16, 0.5, -22)
+mobHolder.BackgroundTransparency = 1
+mobHolder.Active = true
+mobHolder.ZIndex = 20
+mobHolder.Parent = gui
+
+-- Сама кнопка открытия/скрытия (чистый тап/клик через Activated)
+local mobileToggle = Instance.new("TextButton")
+mobileToggle.Name = "MobileToggle"
+mobileToggle.Size = UDim2.new(0, 56, 1, 0)
+mobileToggle.Position = UDim2.new(0, 18, 0, 0)
+mobileToggle.BackgroundColor3 = Color3.fromRGB(35, 35, 55)
+mobileToggle.BorderSizePixel = 0
+mobileToggle.Font = Enum.Font.GothamBold
+mobileToggle.TextSize = 12
+mobileToggle.TextColor3 = Color3.fromRGB(230, 230, 255)
+mobileToggle.Text = "СКРЫТЬ"
+mobileToggle.AutoButtonColor = true
+mobileToggle.Active = true
+mobileToggle.ZIndex = 22
+mobileToggle.Parent = mobHolder
+Instance.new("UICorner", mobileToggle).CornerRadius = UDim.new(0, 10)
+local mobStroke = Instance.new("UIStroke", mobileToggle)
+mobStroke.Color = Color3.fromRGB(110, 110, 175)
+mobStroke.Thickness = 1.2
+
+-- Ручка перетаскивания мобильной кнопки слева от неё (чтобы drag не мешал тапу)
+local mobDragHandle = Instance.new("TextLabel")
+mobDragHandle.Name = "MobDragHandle"
+mobDragHandle.Size = UDim2.new(0, 16, 1, 0)
+mobDragHandle.Position = UDim2.new(0, 0, 0, 0)
+mobDragHandle.BackgroundColor3 = Color3.fromRGB(55, 55, 85)
+mobDragHandle.BorderSizePixel = 0
+mobDragHandle.Font = Enum.Font.GothamBold
+mobDragHandle.TextSize = 12
+mobDragHandle.TextColor3 = Color3.fromRGB(200, 200, 235)
+mobDragHandle.Text = "⋮"
+mobDragHandle.Active = true
+mobDragHandle.ZIndex = 22
+mobDragHandle.Parent = mobHolder
+Instance.new("UICorner", mobDragHandle).CornerRadius = UDim.new(0, 8)
+
+-- Корневой фрейм меню (появляется строго посередине экрана)
+local MENU_W, MENU_H = 280, 240
 local frame = Instance.new("Frame")
 frame.Name = "Root"
-frame.Size = UDim2.new(0, 280, 0, 240)
-frame.Position = UDim2.new(1, -300, 0, 20)
+frame.Size = UDim2.new(0, MENU_W, 0, MENU_H)
+frame.Position = UDim2.new(0.5, -MENU_W / 2, 0.5, -MENU_H / 2)
 frame.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
 frame.BorderSizePixel = 0
-frame.Active = true          -- ← важно для получения InputBegan
-frame.Draggable = false       -- свои drag-хендлеры, не стандартный
+frame.Active = true
+frame.Draggable = false
+frame.Visible = true
+frame.ZIndex = 10
 frame.Parent = gui
 
 Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 10)
@@ -272,28 +315,66 @@ local stroke = Instance.new("UIStroke", frame)
 stroke.Color = Color3.fromRGB(90, 90, 140)
 stroke.Thickness = 1
 
--- Заголовок
+-- Шапка меню (за неё перетаскиваем)
+local header = Instance.new("Frame")
+header.Name = "Header"
+header.Size = UDim2.new(1, 0, 0, 32)
+header.BackgroundColor3 = Color3.fromRGB(40, 40, 60)
+header.BorderSizePixel = 0
+header.Active = true
+header.ZIndex = 11
+header.Parent = frame
+Instance.new("UICorner", header).CornerRadius = UDim.new(0, 10)
+
 local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, 0, 0, 32)
-title.BackgroundColor3 = Color3.fromRGB(40, 40, 60)
+title.Size = UDim2.new(1, -40, 1, 0)
+title.Position = UDim2.new(0, 10, 0, 0)
+title.BackgroundTransparency = 1
 title.Text = "FLY v1 — 3 байпаса"
 title.TextColor3 = Color3.fromRGB(220, 220, 255)
+title.TextXAlignment = Enum.TextXAlignment.Left
 title.Font = Enum.Font.GothamBold
-title.TextSize = 14
-title.Parent = frame
-Instance.new("UICorner", title).CornerRadius = UDim.new(0, 10)
+title.TextSize = 13
+title.ZIndex = 12
+title.Parent = header
 
--- Toggle
+-- Кнопка закрытия меню в шапке
+local closeBtn = Instance.new("TextButton")
+closeBtn.Name = "CloseBtn"
+closeBtn.Size = UDim2.new(0, 28, 0, 24)
+closeBtn.Position = UDim2.new(1, -32, 0.5, -12)
+closeBtn.BackgroundColor3 = Color3.fromRGB(140, 45, 55)
+closeBtn.BorderSizePixel = 0
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 14
+closeBtn.TextColor3 = Color3.new(1, 1, 1)
+closeBtn.Text = "×"
+closeBtn.Active = true
+closeBtn.ZIndex = 13
+closeBtn.Parent = header
+Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 6)
+
+-- Контейнер содержимого меню
+local content = Instance.new("Frame")
+content.Name = "Content"
+content.Size = UDim2.new(1, 0, 1, -32)
+content.Position = UDim2.new(0, 0, 0, 32)
+content.BackgroundTransparency = 1
+content.ZIndex = 11
+content.Parent = frame
+
+-- Toggle полёта
 local toggle = Instance.new("TextButton")
 toggle.Size = UDim2.new(1, -20, 0, 38)
-toggle.Position = UDim2.new(0, 10, 0, 40)
+toggle.Position = UDim2.new(0, 10, 0, 8)
 toggle.BackgroundColor3 = Color3.fromRGB(180, 60, 60)
 toggle.BorderSizePixel = 0
 toggle.Font = Enum.Font.GothamBold
 toggle.TextSize = 14
 toggle.TextColor3 = Color3.new(1, 1, 1)
 toggle.Text = "ВЫКЛЮЧЕНО (F)"
-toggle.Parent = frame
+toggle.ZIndex = 12
+toggle.Parent = content
 Instance.new("UICorner", toggle).CornerRadius = UDim.new(0, 8)
 
 local function mkBtn(y, text)
@@ -306,16 +387,17 @@ local function mkBtn(y, text)
     b.TextSize = 12
     b.TextColor3 = Color3.fromRGB(200, 200, 220)
     b.Text = text
-    b.Parent = frame
+    b.ZIndex = 12
+    b.Parent = content
     Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
     return b
 end
 
-local bp1Btn = mkBtn(88,  "Байпас 1 (Velocity): ВКЛ")
-local bp2Btn = mkBtn(118, "Байпас 2 (Gliding):  ВКЛ")
-local bp3Btn = mkBtn(148, "Байпас 3 (Desync):   ВЫКЛ")
+local bp1Btn = mkBtn(54,  "Байпас 1 (Velocity): ВКЛ")
+local bp2Btn = mkBtn(84,  "Байпас 2 (Gliding):  ВКЛ")
+local bp3Btn = mkBtn(114, "Байпас 3 (Desync):   ВЫКЛ")
 
-local status = mkBtn(180, "")
+local status = mkBtn(146, "")
 status.BackgroundTransparency = 1
 status.TextColor3 = Color3.fromRGB(150, 150, 190)
 status.TextSize = 11
@@ -327,9 +409,11 @@ local function upd()
     if Config.ENABLED then
         toggle.BackgroundColor3 = Color3.fromRGB(60, 180, 90)
         toggle.Text = "ВКЛЮЧЕНО (F)"
+        mobStroke.Color = Color3.fromRGB(80, 220, 120)
     else
         toggle.BackgroundColor3 = Color3.fromRGB(180, 60, 60)
         toggle.Text = "ВЫКЛЮЧЕНО (F)"
+        mobStroke.Color = Color3.fromRGB(110, 110, 175)
     end
     bp1Btn.Text = "Байпас 1 (Velocity): " .. (bp1.active and "ВКЛ" or "ВЫКЛ")
     bp2Btn.Text = "Байпас 2 (Gliding):  " .. (bp2.active and "ВКЛ" or "ВЫКЛ")
@@ -338,21 +422,34 @@ local function upd()
     if bp2.fails >= 5 then bp2Btn.BackgroundColor3 = Color3.fromRGB(100, 50, 50) end
 end
 
-toggle.MouseButton1Click:Connect(function()
+local function setMenuVisible(vis)
+    frame.Visible = vis
+    mobileToggle.Text = vis and "СКРЫТЬ" or "FLY"
+end
+
+closeBtn.Activated:Connect(function()
+    setMenuVisible(false)
+end)
+
+mobileToggle.Activated:Connect(function()
+    setMenuVisible(not frame.Visible)
+end)
+
+toggle.Activated:Connect(function()
     Config.ENABLED = not Config.ENABLED
     upd()
 end)
-bp1Btn.MouseButton1Click:Connect(function()
+bp1Btn.Activated:Connect(function()
     bp1.active = not bp1.active
     bp1.fails = 0
     upd()
 end)
-bp2Btn.MouseButton1Click:Connect(function()
+bp2Btn.Activated:Connect(function()
     bp2.active = not bp2.active
     bp2.fails = 0
     upd()
 end)
-bp3Btn.MouseButton1Click:Connect(function()
+bp3Btn.Activated:Connect(function()
     bp3.active = not bp3.active
     upd()
 end)
@@ -365,62 +462,66 @@ local hk = UIS.InputBegan:Connect(function(i, gp)
     end
 end)
 
--- Статус
 local statusConn = RunService.Heartbeat:Connect(function()
+    if not frame.Visible then return end
     status.Text = string.format("hp:%s | pos:%s",
         tostring(rawget(State, "health")),
         tostring(rawget(State, "pos")))
 end)
 
 -- =========================================================
--- ПЕРЕТАСКИВАНИЕ МЕНЮ (исправлено)
+-- ПЕРЕТАСКИВАНИЕ МЕНЮ И МОБИЛЬНОЙ КНОПКИ
 -- =========================================================
--- Тащим за заголовок, InputBegan на самом title,
--- плюс временно переключаем frame.Active = false во время drag,
--- чтобы кнопки не перехватывали.
-local dragging = false
-local dragStart = nil
-local startPos = nil
-local connInputChanged = nil
-local connInputEnded = nil
+local function makeDraggable(dragHandle, targetFrame)
+    local dragging = false
+    local dragInput = nil
+    local dragStart = nil
+    local startPos = nil
 
-local function stopDrag()
-    dragging = false
-    frame.Active = true
-    if connInputChanged then connInputChanged:Disconnect(); connInputChanged = nil end
-    if connInputEnded then connInputEnded:Disconnect(); connInputEnded = nil end
-end
+    local c1 = dragHandle.InputBegan:Connect(function(inp)
+        if inp.UserInputType == Enum.UserInputType.MouseButton1
+        or inp.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragInput = inp
+            dragStart = inp.Position
+            startPos = targetFrame.Position
 
-title.InputBegan:Connect(function(inp)
-    if inp.UserInputType == Enum.UserInputType.MouseButton1
-    or inp.UserInputType == Enum.UserInputType.Touch then
-        dragging = true
-        dragStart = inp.Position
-        startPos = frame.Position
-        frame.Active = false   -- чтобы кнопки не мешали
-        frame.ZIndex = 10
+            local endConn
+            endConn = inp.Changed:Connect(function()
+                if inp.UserInputState == Enum.UserInputState.End then
+                    if dragging and dragInput == inp then
+                        dragging = false
+                        dragInput = nil
+                    end
+                    if endConn then endConn:Disconnect() end
+                end
+            end)
+        end
+    end)
 
-        connInputChanged = UIS.InputChanged:Connect(function(move)
-            if not dragging then return end
-            if move.UserInputType == Enum.UserInputType.MouseMovement
-            or move.UserInputType == Enum.UserInputType.Touch then
-                local delta = move.Position - dragStart
-                frame.Position = UDim2.new(
+    local c2 = UIS.InputChanged:Connect(function(inp)
+        if dragging and inp == dragInput and dragStart and startPos then
+            if inp.UserInputType == Enum.UserInputType.MouseMovement
+            or inp.UserInputType == Enum.UserInputType.Touch then
+                local delta = inp.Position - dragStart
+                targetFrame.Position = UDim2.new(
                     startPos.X.Scale, startPos.X.Offset + delta.X,
                     startPos.Y.Scale, startPos.Y.Offset + delta.Y
                 )
             end
-        end)
+        end
+    end)
 
-        connInputEnded = UIS.InputEnded:Connect(function(endInp)
-            if endInp.UserInputType == Enum.UserInputType.MouseButton1
-            or endInp.UserInputType == Enum.UserInputType.Touch then
-                stopDrag()
-            end
-        end)
+    return function()
+        pcall(function() c1:Disconnect() end)
+        pcall(function() c2:Disconnect() end)
     end
-end)
+end
 
+local stopMenuDrag = makeDraggable(header, frame)
+local stopMobDrag = makeDraggable(mobDragHandle, mobHolder)
+
+setMenuVisible(true)
 upd()
 
 -- =========================================================
@@ -431,9 +532,12 @@ _G.__FLY_CLEANUP = function()
     pcall(function() testConn:Disconnect() end)
     pcall(function() statusConn:Disconnect() end)
     pcall(function() hk:Disconnect() end)
-    pcall(stopDrag)
+    pcall(function() connKeyBegan:Disconnect() end)
+    pcall(function() connKeyEnded:Disconnect() end)
+    pcall(stopMenuDrag)
+    pcall(stopMobDrag)
     pcall(function() gui:Destroy() end)
     _G.__FLY_LOADED = false
 end
 
-print("[FLY] загружено. F — вкл/выкл. Тащи меню за заголовок.")
+print("[FLY] загружено. Тап по FLY — открыть/скрыть, ⋮ слева — перетащить кнопку.")
