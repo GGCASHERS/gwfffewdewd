@@ -1,5 +1,5 @@
 -- =========================================================
--- FLY v1.3 — полёт с 3 байпасами + надёжная кнопка для телефона + центр экрана
+-- FLY v1.4 — полёт с 3 байпасами + скорость в меню + mini-кнопка FLY
 -- =========================================================
 
 if _G.__FLY_LOADED then
@@ -236,7 +236,7 @@ local testConn = RunService.Heartbeat:Connect(function()
 end)
 
 -- =========================================================
--- 7. МЕНЮ (перетаскиваемое + надёжная кнопка для телефона + центр)
+-- 7. МЕНЮ (перетаскиваемое + скорость + mini-кнопка FLY при закрытии)
 -- =========================================================
 local playerGui = LP:WaitForChild("PlayerGui")
 local old = playerGui:FindFirstChild("FlyMenu")
@@ -250,54 +250,52 @@ gui.DisplayOrder = 999
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.Parent = playerGui
 
--- Контейнер мобильной кнопки + ручки перетаскивания
-local mobHolder = Instance.new("Frame")
-mobHolder.Name = "MobileHolder"
-mobHolder.Size = UDim2.new(0, 74, 0, 44)
-mobHolder.Position = UDim2.new(0, 16, 0.5, -22)
-mobHolder.BackgroundTransparency = 1
-mobHolder.Active = true
-mobHolder.ZIndex = 20
-mobHolder.Parent = gui
+-- Маленькая перетаскиваемая кнопка FLY (показывается, когда основное меню закрыто)
+local miniHolder = Instance.new("Frame")
+miniHolder.Name = "MiniFlyHolder"
+miniHolder.Size = UDim2.new(0, 84, 0, 38)
+miniHolder.Position = UDim2.new(0, 16, 0.5, -19)
+miniHolder.BackgroundTransparency = 1
+miniHolder.Visible = false
+miniHolder.Active = true
+miniHolder.ZIndex = 25
+miniHolder.Parent = gui
 
--- Сама кнопка открытия/скрытия (чистый тап/клик через Activated)
-local mobileToggle = Instance.new("TextButton")
-mobileToggle.Name = "MobileToggle"
-mobileToggle.Size = UDim2.new(0, 56, 1, 0)
-mobileToggle.Position = UDim2.new(0, 18, 0, 0)
-mobileToggle.BackgroundColor3 = Color3.fromRGB(35, 35, 55)
-mobileToggle.BorderSizePixel = 0
-mobileToggle.Font = Enum.Font.GothamBold
-mobileToggle.TextSize = 12
-mobileToggle.TextColor3 = Color3.fromRGB(230, 230, 255)
-mobileToggle.Text = "СКРЫТЬ"
-mobileToggle.AutoButtonColor = true
-mobileToggle.Active = true
-mobileToggle.ZIndex = 22
-mobileToggle.Parent = mobHolder
-Instance.new("UICorner", mobileToggle).CornerRadius = UDim.new(0, 10)
-local mobStroke = Instance.new("UIStroke", mobileToggle)
-mobStroke.Color = Color3.fromRGB(110, 110, 175)
-mobStroke.Thickness = 1.2
+local miniFlyBtn = Instance.new("TextButton")
+miniFlyBtn.Name = "MiniFlyBtn"
+miniFlyBtn.Size = UDim2.new(0, 56, 1, 0)
+miniFlyBtn.Position = UDim2.new(0, 0, 0, 0)
+miniFlyBtn.BackgroundColor3 = Color3.fromRGB(180, 60, 60)
+miniFlyBtn.BorderSizePixel = 0
+miniFlyBtn.Font = Enum.Font.GothamBold
+miniFlyBtn.TextSize = 12
+miniFlyBtn.TextColor3 = Color3.new(1, 1, 1)
+miniFlyBtn.Text = "FLY"
+miniFlyBtn.Active = true
+miniFlyBtn.ZIndex = 26
+miniFlyBtn.Parent = miniHolder
+Instance.new("UICorner", miniFlyBtn).CornerRadius = UDim.new(0, 8)
+local miniStroke = Instance.new("UIStroke", miniFlyBtn)
+miniStroke.Color = Color3.fromRGB(255, 255, 255)
+miniStroke.Thickness = 1
 
--- Ручка перетаскивания мобильной кнопки слева от неё (чтобы drag не мешал тапу)
-local mobDragHandle = Instance.new("TextLabel")
-mobDragHandle.Name = "MobDragHandle"
-mobDragHandle.Size = UDim2.new(0, 16, 1, 0)
-mobDragHandle.Position = UDim2.new(0, 0, 0, 0)
-mobDragHandle.BackgroundColor3 = Color3.fromRGB(55, 55, 85)
-mobDragHandle.BorderSizePixel = 0
-mobDragHandle.Font = Enum.Font.GothamBold
-mobDragHandle.TextSize = 12
-mobDragHandle.TextColor3 = Color3.fromRGB(200, 200, 235)
-mobDragHandle.Text = "⋮"
-mobDragHandle.Active = true
-mobDragHandle.ZIndex = 22
-mobDragHandle.Parent = mobHolder
-Instance.new("UICorner", mobDragHandle).CornerRadius = UDim.new(0, 8)
+local miniReopenBtn = Instance.new("TextButton")
+miniReopenBtn.Name = "MiniReopenBtn"
+miniReopenBtn.Size = UDim2.new(0, 24, 1, 0)
+miniReopenBtn.Position = UDim2.new(0, 60, 0, 0)
+miniReopenBtn.BackgroundColor3 = Color3.fromRGB(45, 45, 70)
+miniReopenBtn.BorderSizePixel = 0
+miniReopenBtn.Font = Enum.Font.GothamBold
+miniReopenBtn.TextSize = 13
+miniReopenBtn.TextColor3 = Color3.fromRGB(220, 220, 255)
+miniReopenBtn.Text = "≡"
+miniReopenBtn.Active = true
+miniReopenBtn.ZIndex = 26
+miniReopenBtn.Parent = miniHolder
+Instance.new("UICorner", miniReopenBtn).CornerRadius = UDim.new(0, 8)
 
 -- Корневой фрейм меню (появляется строго посередине экрана)
-local MENU_W, MENU_H = 280, 240
+local MENU_W, MENU_H = 280, 274
 local frame = Instance.new("Frame")
 frame.Name = "Root"
 frame.Size = UDim2.new(0, MENU_W, 0, MENU_H)
@@ -330,7 +328,7 @@ local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, -40, 1, 0)
 title.Position = UDim2.new(0, 10, 0, 0)
 title.BackgroundTransparency = 1
-title.Text = "FLY v1 — 3 байпаса"
+title.Text = "FLY v1.4 — 3 байпаса"
 title.TextColor3 = Color3.fromRGB(220, 220, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Font = Enum.Font.GothamBold
@@ -365,7 +363,7 @@ content.Parent = frame
 
 -- Toggle полёта
 local toggle = Instance.new("TextButton")
-toggle.Size = UDim2.new(1, -20, 0, 38)
+toggle.Size = UDim2.new(1, -20, 0, 36)
 toggle.Position = UDim2.new(0, 10, 0, 8)
 toggle.BackgroundColor3 = Color3.fromRGB(180, 60, 60)
 toggle.BorderSizePixel = 0
@@ -376,6 +374,53 @@ toggle.Text = "ВЫКЛЮЧЕНО (F)"
 toggle.ZIndex = 12
 toggle.Parent = content
 Instance.new("UICorner", toggle).CornerRadius = UDim.new(0, 8)
+
+-- Контрол скорости полёта (- / значение / +)
+local speedRow = Instance.new("Frame")
+speedRow.Size = UDim2.new(1, -20, 0, 28)
+speedRow.Position = UDim2.new(0, 10, 0, 50)
+speedRow.BackgroundColor3 = Color3.fromRGB(32, 32, 48)
+speedRow.BorderSizePixel = 0
+speedRow.ZIndex = 12
+speedRow.Parent = content
+Instance.new("UICorner", speedRow).CornerRadius = UDim.new(0, 6)
+
+local speedMinus = Instance.new("TextButton")
+speedMinus.Size = UDim2.new(0, 38, 1, 0)
+speedMinus.Position = UDim2.new(0, 0, 0, 0)
+speedMinus.BackgroundColor3 = Color3.fromRGB(70, 50, 60)
+speedMinus.BorderSizePixel = 0
+speedMinus.Font = Enum.Font.GothamBold
+speedMinus.TextSize = 15
+speedMinus.TextColor3 = Color3.new(1, 1, 1)
+speedMinus.Text = "-"
+speedMinus.ZIndex = 13
+speedMinus.Parent = speedRow
+Instance.new("UICorner", speedMinus).CornerRadius = UDim.new(0, 6)
+
+local speedLabel = Instance.new("TextLabel")
+speedLabel.Size = UDim2.new(1, -76, 1, 0)
+speedLabel.Position = UDim2.new(0, 38, 0, 0)
+speedLabel.BackgroundTransparency = 1
+speedLabel.Font = Enum.Font.GothamBold
+speedLabel.TextSize = 12
+speedLabel.TextColor3 = Color3.fromRGB(220, 220, 255)
+speedLabel.Text = "Скорость: 30"
+speedLabel.ZIndex = 13
+speedLabel.Parent = speedRow
+
+local speedPlus = Instance.new("TextButton")
+speedPlus.Size = UDim2.new(0, 38, 1, 0)
+speedPlus.Position = UDim2.new(1, -38, 0, 0)
+speedPlus.BackgroundColor3 = Color3.fromRGB(50, 75, 55)
+speedPlus.BorderSizePixel = 0
+speedPlus.Font = Enum.Font.GothamBold
+speedPlus.TextSize = 15
+speedPlus.TextColor3 = Color3.new(1, 1, 1)
+speedPlus.Text = "+"
+speedPlus.ZIndex = 13
+speedPlus.Parent = speedRow
+Instance.new("UICorner", speedPlus).CornerRadius = UDim.new(0, 6)
 
 local function mkBtn(y, text)
     local b = Instance.new("TextButton")
@@ -393,11 +438,11 @@ local function mkBtn(y, text)
     return b
 end
 
-local bp1Btn = mkBtn(54,  "Байпас 1 (Velocity): ВКЛ")
-local bp2Btn = mkBtn(84,  "Байпас 2 (Gliding):  ВКЛ")
-local bp3Btn = mkBtn(114, "Байпас 3 (Desync):   ВЫКЛ")
+local bp1Btn = mkBtn(84,  "Байпас 1 (Velocity): ВКЛ")
+local bp2Btn = mkBtn(114, "Байпас 2 (Gliding):  ВКЛ")
+local bp3Btn = mkBtn(144, "Байпас 3 (Desync):   ВЫКЛ")
 
-local status = mkBtn(146, "")
+local status = mkBtn(176, "")
 status.BackgroundTransparency = 1
 status.TextColor3 = Color3.fromRGB(150, 150, 190)
 status.TextSize = 11
@@ -406,14 +451,17 @@ status.TextXAlignment = Enum.TextXAlignment.Left
 status.Text = "F вкл | W/S A/D | Space/Shift"
 
 local function upd()
+    speedLabel.Text = "Скорость: " .. tostring(Config.FLY_SPEED)
     if Config.ENABLED then
         toggle.BackgroundColor3 = Color3.fromRGB(60, 180, 90)
         toggle.Text = "ВКЛЮЧЕНО (F)"
-        mobStroke.Color = Color3.fromRGB(80, 220, 120)
+        miniFlyBtn.BackgroundColor3 = Color3.fromRGB(60, 180, 90)
+        miniFlyBtn.Text = "FLY ON"
     else
         toggle.BackgroundColor3 = Color3.fromRGB(180, 60, 60)
         toggle.Text = "ВЫКЛЮЧЕНО (F)"
-        mobStroke.Color = Color3.fromRGB(110, 110, 175)
+        miniFlyBtn.BackgroundColor3 = Color3.fromRGB(180, 60, 60)
+        miniFlyBtn.Text = "FLY OFF"
     end
     bp1Btn.Text = "Байпас 1 (Velocity): " .. (bp1.active and "ВКЛ" or "ВЫКЛ")
     bp2Btn.Text = "Байпас 2 (Gliding):  " .. (bp2.active and "ВКЛ" or "ВЫКЛ")
@@ -422,23 +470,46 @@ local function upd()
     if bp2.fails >= 5 then bp2Btn.BackgroundColor3 = Color3.fromRGB(100, 50, 50) end
 end
 
-local function setMenuVisible(vis)
-    frame.Visible = vis
-    mobileToggle.Text = vis and "СКРЫТЬ" or "FLY"
+local function setMenuClosed(closed)
+    frame.Visible = not closed
+    miniHolder.Visible = closed
+end
+
+local function setFlyEnabled(val)
+    Config.ENABLED = val
+    upd()
 end
 
 closeBtn.Activated:Connect(function()
-    setMenuVisible(false)
+    setMenuClosed(true)
 end)
 
-mobileToggle.Activated:Connect(function()
-    setMenuVisible(not frame.Visible)
+miniReopenBtn.Activated:Connect(function()
+    setMenuClosed(false)
+end)
+
+miniFlyBtn.Activated:Connect(function()
+    setFlyEnabled(not Config.ENABLED)
 end)
 
 toggle.Activated:Connect(function()
-    Config.ENABLED = not Config.ENABLED
+    setFlyEnabled(not Config.ENABLED)
+end)
+
+speedMinus.Activated:Connect(function()
+    Config.FLY_SPEED = math.max(5, Config.FLY_SPEED - 5)
+    Config.FLY_UP_SPEED = math.max(5, math.floor(Config.FLY_SPEED * 0.65))
+    Config.FLY_DOWN_SPEED = math.max(5, math.floor(Config.FLY_SPEED * 0.8))
     upd()
 end)
+
+speedPlus.Activated:Connect(function()
+    Config.FLY_SPEED = math.min(150, Config.FLY_SPEED + 5)
+    Config.FLY_UP_SPEED = math.max(5, math.floor(Config.FLY_SPEED * 0.65))
+    Config.FLY_DOWN_SPEED = math.max(5, math.floor(Config.FLY_SPEED * 0.8))
+    upd()
+end)
+
 bp1Btn.Activated:Connect(function()
     bp1.active = not bp1.active
     bp1.fails = 0
@@ -457,8 +528,7 @@ end)
 local hk = UIS.InputBegan:Connect(function(i, gp)
     if gp then return end
     if i.KeyCode == Enum.KeyCode.F then
-        Config.ENABLED = not Config.ENABLED
-        upd()
+        setFlyEnabled(not Config.ENABLED)
     end
 end)
 
@@ -470,13 +540,14 @@ local statusConn = RunService.Heartbeat:Connect(function()
 end)
 
 -- =========================================================
--- ПЕРЕТАСКИВАНИЕ МЕНЮ И МОБИЛЬНОЙ КНОПКИ
+-- ПЕРЕТАСКИВАНИЕ МЕНЮ И MINI-КНОПКИ FLY
 -- =========================================================
-local function makeDraggable(dragHandle, targetFrame)
+local function makeDraggable(dragHandle, targetFrame, onTap)
     local dragging = false
     local dragInput = nil
     local dragStart = nil
     local startPos = nil
+    local movedDist = 0
 
     local c1 = dragHandle.InputBegan:Connect(function(inp)
         if inp.UserInputType == Enum.UserInputType.MouseButton1
@@ -485,6 +556,7 @@ local function makeDraggable(dragHandle, targetFrame)
             dragInput = inp
             dragStart = inp.Position
             startPos = targetFrame.Position
+            movedDist = 0
 
             local endConn
             endConn = inp.Changed:Connect(function()
@@ -492,6 +564,9 @@ local function makeDraggable(dragHandle, targetFrame)
                     if dragging and dragInput == inp then
                         dragging = false
                         dragInput = nil
+                        if onTap and movedDist < 12 then
+                            onTap()
+                        end
                     end
                     if endConn then endConn:Disconnect() end
                 end
@@ -504,6 +579,7 @@ local function makeDraggable(dragHandle, targetFrame)
             if inp.UserInputType == Enum.UserInputType.MouseMovement
             or inp.UserInputType == Enum.UserInputType.Touch then
                 local delta = inp.Position - dragStart
+                movedDist = math.max(movedDist, delta.Magnitude)
                 targetFrame.Position = UDim2.new(
                     startPos.X.Scale, startPos.X.Offset + delta.X,
                     startPos.Y.Scale, startPos.Y.Offset + delta.Y
@@ -518,10 +594,12 @@ local function makeDraggable(dragHandle, targetFrame)
     end
 end
 
-local stopMenuDrag = makeDraggable(header, frame)
-local stopMobDrag = makeDraggable(mobDragHandle, mobHolder)
+local stopMenuDrag = makeDraggable(header, frame, nil)
+local stopMiniDrag = makeDraggable(miniFlyBtn, miniHolder, function()
+    setFlyEnabled(not Config.ENABLED)
+end)
 
-setMenuVisible(true)
+setMenuClosed(false)
 upd()
 
 -- =========================================================
@@ -535,9 +613,9 @@ _G.__FLY_CLEANUP = function()
     pcall(function() connKeyBegan:Disconnect() end)
     pcall(function() connKeyEnded:Disconnect() end)
     pcall(stopMenuDrag)
-    pcall(stopMobDrag)
+    pcall(stopMiniDrag)
     pcall(function() gui:Destroy() end)
     _G.__FLY_LOADED = false
 end
 
-print("[FLY] загружено. Тап по FLY — открыть/скрыть, ⋮ слева — перетащить кнопку.")
+print("[FLY] загружено. -/+ меняют скорость, × закрывает меню в мини-кнопку FLY.")
