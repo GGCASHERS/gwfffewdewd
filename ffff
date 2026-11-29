@@ -1,5 +1,5 @@
 -- =========================================================
--- FLY + ELYTRA + NOFALL v1.6 (единый скрипт с меню и mini-кнопкой)
+-- FLY + ELYTRA + NOFALL + NOCLIP v1.9
 -- =========================================================
 
 if _G.__FLY_LOADED then
@@ -70,21 +70,34 @@ end
 if not MovementController then warn("[FLY] MovementController не найден"); return end
 
 -- =========================================================
--- 1. КОНФИГ
+-- 1. КОНФИГ И БИНДЫ КЛАВИШ
 -- =========================================================
 local Config = {
     FLY_ENABLED    = false,
     ELYTRA_ENABLED = false,
     NOFALL_ENABLED = true,
+    NOCLIP_ENABLED = false,
     FLY_SPEED      = 80,
     FLY_UP_SPEED   = 55,
     FLY_DOWN_SPEED = 65,
     ELYTRA_SPEED   = 95,
+    NOCLIP_SPEED   = 20,
     STEP_MAX       = 0.5,
     USE_GLIDING_BP = true,
     USE_DESYNC_BP  = false,
     AUTO_TEST      = true,
 }
+
+local Keybinds = {
+    FLY    = Enum.KeyCode.F,
+    ELYTRA = Enum.KeyCode.G,
+    NOFALL = Enum.KeyCode.N,
+    NOCLIP = Enum.KeyCode.V,
+    MENU   = Enum.KeyCode.RightShift,
+}
+
+local rebindMode = false
+local waitingBindAction = nil
 
 local function syncVerticalSpeeds()
     Config.FLY_UP_SPEED   = math.max(10, math.floor(Config.FLY_SPEED * 0.7))
@@ -165,7 +178,7 @@ local bp2 = {active = Config.USE_GLIDING_BP, fails = 0, name = "Gliding"}
 local bp3 = {active = Config.USE_DESYNC_BP, fails = 0, name = "Desync"}
 
 -- =========================================================
--- 4. АВТОДЕТЕКТ (сервер откатывает?)
+-- 4. АВТОДЕТЕКТ
 -- =========================================================
 local lastTest = {
     pos = rawget(State, "pos") or Vector3.zero,
@@ -206,7 +219,7 @@ local function autodetect()
 end
 
 -- =========================================================
--- 5. ХУК MovementController.tick — FLY + ELYTRA + NOFALL
+-- 5. ХУК MovementController.tick — FLY + ELYTRA + NOFALL + NOCLIP
 -- =========================================================
 local origTick = MovementController.tick
 if type(origTick) ~= "function" then
@@ -215,6 +228,17 @@ if type(origTick) ~= "function" then
 end
 
 local Camera = workspace.CurrentCamera
+local lastTickClock = os.clock()
+
+local function setCharCollisions(canCollide)
+    local char = LP.Character
+    if not char then return end
+    for _, part in ipairs(char:GetDescendants()) do
+        if part:IsA("BasePart") then
+            part.CanCollide = canCollide
+        end
+    end
+end
 
 local function applyNoFall(state)
     if not Config.NOFALL_ENABLED then return end
@@ -224,127 +248,178 @@ local function applyNoFall(state)
     if rawget(state, "crash") ~= nil then
         state.crash = 0
     end
-    if rawget(state, "slowFalling") ~= nil and not (rawget(state, "onGround") == true) then
+    local vel = rawget(state, "vel")
+    if typeof(vel) == "Vector3" and vel.Y < -2 and rawget(state, "slowFalling") ~= nil then
         state.slowFalling = true
     end
 end
 
+local function applyNoClip(state, cam, dt)
+    if not Config.NOCLIP_ENABLED then return end
+
+    setCharCollisions(false)
+
+    if rawget(state, "collidingX") ~= nil then state.collidingX = false end
+    if rawget(state, "collidingY") ~= nil then state.collidingY = false end
+    if rawget(state, "collidingZ") ~= nil then state.collidingZ = false end
+
+    -- Аккуратное движение сквозь блоки со скоростью ровно Config.NOCLIP_SPEED (20)
+    if not Config.FLY_ENABLED and not Config.ELYTRA_ENABLED and typeof(rawget(state, "pos")) == "Vector3" then
+        local horiz, look = getMoveVector(cam)
+        local hFlat = Vector3.new(horiz.X, 0, horiz.Z)
+        local dir = Vector3.zero
+
+        if hFlat.Magnitude > 0.05 then
+            dir += hFlat.Unit
+        end
+        if Input.space then
+            dir += Vector3.new(0, 0.75, 0)
+        elseif Input.shift then
+            dir -= Vector3.new(0, 0.75, 0)
+        elseif hFlat.Magnitude > 0.05 and math.abs(look.Y) > 0.1 then
+            dir += Vector3.new(0, look.Y * 0.35, 0)
+        end
+
+        local stepDt = math.clamp(dt, 0.005, 0.05)
+        if dir.Magnitude > 0.01 then
+            local unitDir = dir.Unit
+            local delta = unitDir * (Config.NOCLIP_SPEED * stepDt)
+            if bp1.active then
+                local maxStep = math.max(Config.STEP_MAX, Config.NOCLIP_SPEED * stepDt)
+                delta = Vector3.new(
+                    math.clamp(delta.X, -maxStep, maxStep),
+                    math.clamp(delta.Y, -maxStep, maxStep),
+                    math.clamp(delta.Z, -maxStep, maxStep)
+                )
+            end
+            state.pos = state.pos + delta
+            state.vel = unitDir * Config.NOCLIP_SPEED
+            if rawget(state, "onGround") ~= nil then state.onGround = false end
+            if rawget(state, "fallDistance") ~= nil then state.fallDistance = 0 end
+        else
+            state.vel = Vector3.zero
+        end
+    end
+end
+
 MovementController.tick = function(state, world, input)
+    local now = os.clock()
+    local dt = now - lastTickClock
+    lastTickClock = now
+
     local ok, err = pcall(origTick, state, world, input)
     if not ok then warn("[FLY] origTick:", err) end
 
     if rawget(state, "dead") then return end
 
-    -- NoFall работает постоянно при включённом тумблере
-    applyNoFall(state)
-
-    if not Config.FLY_ENABLED and not Config.ELYTRA_ENABLED then
-        return
-    end
-
     local cam = workspace.CurrentCamera or Camera
-    local horiz, look = getMoveVector(cam)
 
-    if Config.ELYTRA_ENABLED then
-        -- Имитация полёта на элитрах (gliding + тяга по взгляду / движению)
-        if rawget(state, "gliding") ~= nil then state.gliding = true end
-        if rawget(state, "elytraBroken") ~= nil then state.elytraBroken = false end
-        if rawget(state, "onGround") ~= nil then state.onGround = false end
-        if rawget(state, "fallDistance") ~= nil then state.fallDistance = 0 end
+    if Config.FLY_ENABLED or Config.ELYTRA_ENABLED then
+        local horiz, look = getMoveVector(cam)
 
-        local hFlat = Vector3.new(horiz.X, 0, horiz.Z)
-        local dir = Vector3.zero
+        if Config.ELYTRA_ENABLED then
+            if rawget(state, "gliding") ~= nil then state.gliding = true end
+            if rawget(state, "elytraBroken") ~= nil then state.elytraBroken = false end
+            if rawget(state, "onGround") ~= nil then state.onGround = false end
+            if rawget(state, "fallDistance") ~= nil then state.fallDistance = 0 end
 
-        if hFlat.Magnitude > 0.05 then
-            local flatUnit = hFlat.Unit
-            local forwardAmount = flatUnit:Dot(Vector3.new(look.X, 0, look.Z).Unit)
-            local pitchLift = (forwardAmount > 0.2) and (look.Y * math.clamp(forwardAmount, 0, 1)) or 0
-            dir = Vector3.new(flatUnit.X, pitchLift, flatUnit.Z)
-        elseif Input.space or Input.shift then
-            dir = Vector3.new(look.X * 0.4, Input.space and 0.65 or -0.65, look.Z * 0.4)
+            local hFlat = Vector3.new(horiz.X, 0, horiz.Z)
+            local dir = Vector3.zero
+
+            if hFlat.Magnitude > 0.05 then
+                local flatUnit = hFlat.Unit
+                local forwardAmount = flatUnit:Dot(Vector3.new(look.X, 0, look.Z).Unit)
+                local pitchLift = (forwardAmount > 0.2) and (look.Y * math.clamp(forwardAmount, 0, 1)) or 0
+                dir = Vector3.new(flatUnit.X, pitchLift, flatUnit.Z)
+            elseif Input.space or Input.shift then
+                dir = Vector3.new(look.X * 0.4, Input.space and 0.65 or -0.65, look.Z * 0.4)
+            else
+                dir = Vector3.new(look.X, math.clamp(look.Y * 0.5, -0.25, 0.45), look.Z)
+            end
+
+            if Input.space then
+                dir += Vector3.new(0, 0.55, 0)
+            elseif Input.shift then
+                dir -= Vector3.new(0, 0.55, 0)
+            end
+
+            if dir.Magnitude > 0 then
+                dir = dir.Unit * Config.ELYTRA_SPEED
+            end
+
+            if bp1.active then
+                dir = Vector3.new(
+                    math.clamp(dir.X, -Config.STEP_MAX, Config.STEP_MAX),
+                    math.clamp(dir.Y, -Config.STEP_MAX, Config.STEP_MAX),
+                    math.clamp(dir.Z, -Config.STEP_MAX, Config.STEP_MAX)
+                )
+            end
+
+            state.vel = dir
+
+            if bp3.active and typeof(rawget(state, "pos")) == "Vector3" then
+                state.pos += Vector3.new(0, 0.05, 0)
+            end
         else
-            -- Лёгкое планирование вперёд по направлению взгляда, чтобы игра видела полёт на элитрах
-            dir = Vector3.new(look.X, math.clamp(look.Y * 0.5, -0.25, 0.45), look.Z)
+            local vy = 0
+            if Input.space then
+                vy = Config.FLY_UP_SPEED
+            elseif Input.shift then
+                vy = -Config.FLY_DOWN_SPEED
+            elseif horiz.Y ~= 0 then
+                vy = horiz.Y * Config.FLY_SPEED
+            end
+
+            local hFlat = Vector3.new(horiz.X, 0, horiz.Z)
+            if hFlat.Magnitude > 0 then
+                hFlat = hFlat.Unit * Config.FLY_SPEED
+            end
+
+            local targetVel = Vector3.new(hFlat.X, vy, hFlat.Z)
+            if bp1.active then
+                targetVel = Vector3.new(
+                    math.clamp(targetVel.X, -Config.STEP_MAX, Config.STEP_MAX),
+                    math.clamp(targetVel.Y, -Config.STEP_MAX, Config.STEP_MAX),
+                    math.clamp(targetVel.Z, -Config.STEP_MAX, Config.STEP_MAX)
+                )
+            end
+
+            state.vel = targetVel
+
+            if rawget(state, "onGround") ~= nil then
+                state.onGround = false
+            end
+
+            if bp2.active then
+                if rawget(state, "gliding") ~= nil then state.gliding = true end
+                if rawget(state, "slowFalling") ~= nil then state.slowFalling = true end
+            end
+
+            if bp3.active and typeof(rawget(state, "pos")) == "Vector3" then
+                state.pos += Vector3.new(0, 0.05, 0)
+            end
         end
-
-        if Input.space then
-            dir += Vector3.new(0, 0.55, 0)
-        elseif Input.shift then
-            dir -= Vector3.new(0, 0.55, 0)
-        end
-
-        if dir.Magnitude > 0 then
-            dir = dir.Unit * Config.ELYTRA_SPEED
-        end
-
-        if bp1.active then
-            dir = Vector3.new(
-                math.clamp(dir.X, -Config.STEP_MAX, Config.STEP_MAX),
-                math.clamp(dir.Y, -Config.STEP_MAX, Config.STEP_MAX),
-                math.clamp(dir.Z, -Config.STEP_MAX, Config.STEP_MAX)
-            )
-        end
-
-        state.vel = dir
-
-        if bp3.active and typeof(rawget(state, "pos")) == "Vector3" then
-            state.pos += Vector3.new(0, 0.05, 0)
-        end
-        return
     end
 
-    -- Обычный Fly
-    local vy = 0
-    if Input.space then
-        vy = Config.FLY_UP_SPEED
-    elseif Input.shift then
-        vy = -Config.FLY_DOWN_SPEED
-    elseif horiz.Y ~= 0 then
-        vy = horiz.Y * Config.FLY_SPEED
-    end
-
-    local hFlat = Vector3.new(horiz.X, 0, horiz.Z)
-    if hFlat.Magnitude > 0 then
-        hFlat = hFlat.Unit * Config.FLY_SPEED
-    end
-
-    local targetVel = Vector3.new(hFlat.X, vy, hFlat.Z)
-    if bp1.active then
-        targetVel = Vector3.new(
-            math.clamp(targetVel.X, -Config.STEP_MAX, Config.STEP_MAX),
-            math.clamp(targetVel.Y, -Config.STEP_MAX, Config.STEP_MAX),
-            math.clamp(targetVel.Z, -Config.STEP_MAX, Config.STEP_MAX)
-        )
-    end
-
-    state.vel = targetVel
-
-    if rawget(state, "onGround") ~= nil then
-        state.onGround = false
-    end
-
-    if bp2.active then
-        if rawget(state, "gliding") ~= nil then state.gliding = true end
-        if rawget(state, "slowFalling") ~= nil then state.slowFalling = true end
-    end
-
-    if bp3.active and typeof(rawget(state, "pos")) == "Vector3" then
-        state.pos += Vector3.new(0, 0.05, 0)
-    end
+    applyNoClip(state, cam, dt)
+    applyNoFall(state)
 end
 
 -- =========================================================
--- 6. HEARTBEAT (автодетект + подстраховка NoFall)
+-- 6. HEARTBEAT
 -- =========================================================
 local testConn = RunService.Heartbeat:Connect(function()
     pcall(autodetect)
     if Config.NOFALL_ENABLED and typeof(State) == "table" then
         pcall(applyNoFall, State)
     end
+    if Config.NOCLIP_ENABLED then
+        pcall(setCharCollisions, false)
+    end
 end)
 
 -- =========================================================
--- 7. МЕНЮ (перетаскиваемое + скорость + mini-кнопки)
+-- 7. МЕНЮ (перетаскиваемое + ребинд MENU/функций + mini-кнопки)
 -- =========================================================
 local playerGui = LP:WaitForChild("PlayerGui")
 local old = playerGui:FindFirstChild("FlyMenu")
@@ -358,7 +433,6 @@ gui.DisplayOrder = 999
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.Parent = playerGui
 
--- Перетаскиваемый блок mini-кнопок (показывается при закрытии меню)
 local miniHolder = Instance.new("Frame")
 miniHolder.Name = "MiniFlyHolder"
 miniHolder.Size = UDim2.new(0, 148, 0, 42)
@@ -415,8 +489,7 @@ miniReopenBtn.ZIndex = 26
 miniReopenBtn.Parent = miniHolder
 Instance.new("UICorner", miniReopenBtn).CornerRadius = UDim.new(0, 8)
 
--- Корневой фрейм меню
-local MENU_W, MENU_H = 290, 326
+local MENU_W, MENU_H = 300, 412
 local frame = Instance.new("Frame")
 frame.Name = "Root"
 frame.Size = UDim2.new(0, MENU_W, 0, MENU_H)
@@ -434,7 +507,6 @@ local stroke = Instance.new("UIStroke", frame)
 stroke.Color = Color3.fromRGB(90, 90, 140)
 stroke.Thickness = 1
 
--- Шапка меню (за неё перетаскиваем)
 local header = Instance.new("Frame")
 header.Name = "Header"
 header.Size = UDim2.new(1, 0, 0, 32)
@@ -449,11 +521,11 @@ local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, -40, 1, 0)
 title.Position = UDim2.new(0, 10, 0, 0)
 title.BackgroundTransparency = 1
-title.Text = "FLY + ELYTRA + NOFALL v1.6"
+title.Text = "FLY + ELYTRA + NOFALL + NOCLIP v1.9"
 title.TextColor3 = Color3.fromRGB(220, 220, 255)
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Font = Enum.Font.GothamBold
-title.TextSize = 12
+title.TextSize = 11
 title.ZIndex = 12
 title.Parent = header
 
@@ -480,52 +552,81 @@ content.BackgroundTransparency = 1
 content.ZIndex = 11
 content.Parent = frame
 
--- Кнопка FLY
 local flyToggle = Instance.new("TextButton")
-flyToggle.Size = UDim2.new(0.5, -14, 0, 34)
+flyToggle.Size = UDim2.new(0.5, -14, 0, 32)
 flyToggle.Position = UDim2.new(0, 10, 0, 8)
 flyToggle.BackgroundColor3 = Color3.fromRGB(180, 60, 60)
 flyToggle.BorderSizePixel = 0
 flyToggle.Font = Enum.Font.GothamBold
-flyToggle.TextSize = 12
+flyToggle.TextSize = 11
 flyToggle.TextColor3 = Color3.new(1, 1, 1)
-flyToggle.Text = "FLY: ВЫКЛ (F)"
 flyToggle.ZIndex = 12
 flyToggle.Parent = content
-Instance.new("UICorner", flyToggle).CornerRadius = UDim.new(0, 8)
+Instance.new("UICorner", flyToggle).CornerRadius = UDim.new(0, 7)
 
--- Кнопка ELYTRA FLY
 local elytraToggle = Instance.new("TextButton")
-elytraToggle.Size = UDim2.new(0.5, -14, 0, 34)
+elytraToggle.Size = UDim2.new(0.5, -14, 0, 32)
 elytraToggle.Position = UDim2.new(0.5, 4, 0, 8)
 elytraToggle.BackgroundColor3 = Color3.fromRGB(65, 65, 110)
 elytraToggle.BorderSizePixel = 0
 elytraToggle.Font = Enum.Font.GothamBold
-elytraToggle.TextSize = 12
+elytraToggle.TextSize = 11
 elytraToggle.TextColor3 = Color3.new(1, 1, 1)
-elytraToggle.Text = "ELYTRA: ВЫКЛ (G)"
 elytraToggle.ZIndex = 12
 elytraToggle.Parent = content
-Instance.new("UICorner", elytraToggle).CornerRadius = UDim.new(0, 8)
+Instance.new("UICorner", elytraToggle).CornerRadius = UDim.new(0, 7)
 
--- Кнопка NOFALL
 local noFallToggle = Instance.new("TextButton")
-noFallToggle.Size = UDim2.new(1, -20, 0, 28)
-noFallToggle.Position = UDim2.new(0, 10, 0, 48)
+noFallToggle.Size = UDim2.new(0.5, -14, 0, 30)
+noFallToggle.Position = UDim2.new(0, 10, 0, 44)
 noFallToggle.BackgroundColor3 = Color3.fromRGB(50, 130, 85)
 noFallToggle.BorderSizePixel = 0
 noFallToggle.Font = Enum.Font.GothamBold
-noFallToggle.TextSize = 12
+noFallToggle.TextSize = 11
 noFallToggle.TextColor3 = Color3.new(1, 1, 1)
-noFallToggle.Text = "NOFALL: ВКЛ (N)"
 noFallToggle.ZIndex = 12
 noFallToggle.Parent = content
 Instance.new("UICorner", noFallToggle).CornerRadius = UDim.new(0, 7)
 
--- Контрол скорости (- / значение / +)
+local noClipToggle = Instance.new("TextButton")
+noClipToggle.Size = UDim2.new(0.5, -14, 0, 30)
+noClipToggle.Position = UDim2.new(0.5, 4, 0, 44)
+noClipToggle.BackgroundColor3 = Color3.fromRGB(90, 65, 130)
+noClipToggle.BorderSizePixel = 0
+noClipToggle.Font = Enum.Font.GothamBold
+noClipToggle.TextSize = 11
+noClipToggle.TextColor3 = Color3.new(1, 1, 1)
+noClipToggle.ZIndex = 12
+noClipToggle.Parent = content
+Instance.new("UICorner", noClipToggle).CornerRadius = UDim.new(0, 7)
+
+local menuBindBtn = Instance.new("TextButton")
+menuBindBtn.Size = UDim2.new(1, -20, 0, 26)
+menuBindBtn.Position = UDim2.new(0, 10, 0, 78)
+menuBindBtn.BackgroundColor3 = Color3.fromRGB(45, 55, 85)
+menuBindBtn.BorderSizePixel = 0
+menuBindBtn.Font = Enum.Font.GothamBold
+menuBindBtn.TextSize = 11
+menuBindBtn.TextColor3 = Color3.fromRGB(220, 235, 255)
+menuBindBtn.ZIndex = 12
+menuBindBtn.Parent = content
+Instance.new("UICorner", menuBindBtn).CornerRadius = UDim.new(0, 6)
+
+local rebindBtn = Instance.new("TextButton")
+rebindBtn.Size = UDim2.new(1, -20, 0, 26)
+rebindBtn.Position = UDim2.new(0, 10, 0, 108)
+rebindBtn.BackgroundColor3 = Color3.fromRGB(55, 55, 85)
+rebindBtn.BorderSizePixel = 0
+rebindBtn.Font = Enum.Font.GothamBold
+rebindBtn.TextSize = 11
+rebindBtn.TextColor3 = Color3.fromRGB(235, 235, 255)
+rebindBtn.ZIndex = 12
+rebindBtn.Parent = content
+Instance.new("UICorner", rebindBtn).CornerRadius = UDim.new(0, 6)
+
 local speedRow = Instance.new("Frame")
 speedRow.Size = UDim2.new(1, -20, 0, 28)
-speedRow.Position = UDim2.new(0, 10, 0, 82)
+speedRow.Position = UDim2.new(0, 10, 0, 138)
 speedRow.BackgroundColor3 = Color3.fromRGB(32, 32, 48)
 speedRow.BorderSizePixel = 0
 speedRow.ZIndex = 12
@@ -585,52 +686,57 @@ local function mkBtn(y, text)
     return b
 end
 
-local bp1Btn = mkBtn(116, "Байпас 1 (Velocity): ВКЛ")
-local bp2Btn = mkBtn(146, "Байпас 2 (Gliding):  ВКЛ")
-local bp3Btn = mkBtn(176, "Байпас 3 (Desync):   ВЫКЛ")
+local bp1Btn = mkBtn(172, "Байпас 1 (Velocity): ВКЛ")
+local bp2Btn = mkBtn(202, "Байпас 2 (Gliding):  ВКЛ")
+local bp3Btn = mkBtn(232, "Байпас 3 (Desync):   ВЫКЛ")
 
-local status = mkBtn(208, "")
+local status = mkBtn(264, "")
 status.BackgroundTransparency = 1
 status.TextColor3 = Color3.fromRGB(150, 150, 190)
 status.TextSize = 11
 status.Font = Enum.Font.Code
 status.TextXAlignment = Enum.TextXAlignment.Left
-status.Text = "F Fly | G Elytra | N NoFall"
+
+local function keyName(kc)
+    return kc and kc.Name or "NONE"
+end
+
+local function setMenuClosed(closed)
+    frame.Visible = not closed
+    miniHolder.Visible = closed
+end
 
 local function upd()
     local activeSpeed = Config.ELYTRA_ENABLED and Config.ELYTRA_SPEED or Config.FLY_SPEED
     speedLabel.Text = (Config.ELYTRA_ENABLED and "Elytra скорость: " or "Fly скорость: ") .. tostring(activeSpeed)
 
-    if Config.FLY_ENABLED then
-        flyToggle.BackgroundColor3 = Color3.fromRGB(60, 180, 90)
-        flyToggle.Text = "FLY: ВКЛ (F)"
-        miniFlyBtn.BackgroundColor3 = Color3.fromRGB(60, 180, 90)
-        miniFlyBtn.Text = "FLY ON"
-    else
-        flyToggle.BackgroundColor3 = Color3.fromRGB(180, 60, 60)
-        flyToggle.Text = "FLY: ВЫКЛ (F)"
-        miniFlyBtn.BackgroundColor3 = Color3.fromRGB(180, 60, 60)
-        miniFlyBtn.Text = "FLY OFF"
-    end
+    flyToggle.Text = "FLY (" .. keyName(Keybinds.FLY) .. "): " .. (Config.FLY_ENABLED and "ВКЛ" or "ВЫКЛ")
+    flyToggle.BackgroundColor3 = Config.FLY_ENABLED and Color3.fromRGB(60, 180, 90) or Color3.fromRGB(180, 60, 60)
+    miniFlyBtn.BackgroundColor3 = Config.FLY_ENABLED and Color3.fromRGB(60, 180, 90) or Color3.fromRGB(180, 60, 60)
+    miniFlyBtn.Text = Config.FLY_ENABLED and "FLY ON" or "FLY OFF"
 
-    if Config.ELYTRA_ENABLED then
-        elytraToggle.BackgroundColor3 = Color3.fromRGB(70, 140, 210)
-        elytraToggle.Text = "ELYTRA: ВКЛ (G)"
-        miniElytraBtn.BackgroundColor3 = Color3.fromRGB(70, 140, 210)
-        miniElytraBtn.Text = "ELY ON"
-    else
-        elytraToggle.BackgroundColor3 = Color3.fromRGB(65, 65, 110)
-        elytraToggle.Text = "ELYTRA: ВЫКЛ (G)"
-        miniElytraBtn.BackgroundColor3 = Color3.fromRGB(65, 65, 110)
-        miniElytraBtn.Text = "ELY OFF"
-    end
+    elytraToggle.Text = "ELYTRA (" .. keyName(Keybinds.ELYTRA) .. "): " .. (Config.ELYTRA_ENABLED and "ВКЛ" or "ВЫКЛ")
+    elytraToggle.BackgroundColor3 = Config.ELYTRA_ENABLED and Color3.fromRGB(70, 140, 210) or Color3.fromRGB(65, 65, 110)
+    miniElytraBtn.BackgroundColor3 = Config.ELYTRA_ENABLED and Color3.fromRGB(70, 140, 210) or Color3.fromRGB(65, 65, 110)
+    miniElytraBtn.Text = Config.ELYTRA_ENABLED and "ELY ON" or "ELY OFF"
 
-    if Config.NOFALL_ENABLED then
-        noFallToggle.BackgroundColor3 = Color3.fromRGB(50, 130, 85)
-        noFallToggle.Text = "NOFALL: ВКЛ (N)"
+    noFallToggle.Text = "NOFALL (" .. keyName(Keybinds.NOFALL) .. "): " .. (Config.NOFALL_ENABLED and "ВКЛ" or "ВЫКЛ")
+    noFallToggle.BackgroundColor3 = Config.NOFALL_ENABLED and Color3.fromRGB(50, 130, 85) or Color3.fromRGB(110, 55, 55)
+
+    noClipToggle.Text = "NOCLIP (" .. keyName(Keybinds.NOCLIP) .. "): " .. (Config.NOCLIP_ENABLED and "ВКЛ" or "ВЫКЛ")
+    noClipToggle.BackgroundColor3 = Config.NOCLIP_ENABLED and Color3.fromRGB(130, 75, 210) or Color3.fromRGB(90, 65, 130)
+
+    menuBindBtn.Text = "Бинд меню (" .. keyName(Keybinds.MENU) .. ") — нажми для смены"
+
+    if waitingBindAction then
+        rebindBtn.Text = "Нажмите новую клавишу для " .. waitingBindAction .. "..."
+        rebindBtn.BackgroundColor3 = Color3.fromRGB(190, 130, 35)
+    elseif rebindMode then
+        rebindBtn.Text = "Ребинд: ВКЛ — выберите функцию"
+        rebindBtn.BackgroundColor3 = Color3.fromRGB(145, 100, 30)
     else
-        noFallToggle.BackgroundColor3 = Color3.fromRGB(110, 55, 55)
-        noFallToggle.Text = "NOFALL: ВЫКЛ (N)"
+        rebindBtn.Text = "Ребинд функций: ВЫКЛ (нажми для смены)"
+        rebindBtn.BackgroundColor3 = Color3.fromRGB(55, 55, 85)
     end
 
     bp1Btn.Text = "Байпас 1 (Velocity): " .. (bp1.active and "ВКЛ" or "ВЫКЛ")
@@ -640,30 +746,39 @@ local function upd()
     if bp2.fails >= 5 then bp2Btn.BackgroundColor3 = Color3.fromRGB(100, 50, 50) end
 end
 
-local function setMenuClosed(closed)
-    frame.Visible = not closed
-    miniHolder.Visible = closed
-end
-
 local function setFlyEnabled(val)
     Config.FLY_ENABLED = val
-    if val then
-        Config.ELYTRA_ENABLED = false
-    end
+    if val then Config.ELYTRA_ENABLED = false end
     upd()
 end
 
 local function setElytraEnabled(val)
     Config.ELYTRA_ENABLED = val
-    if val then
-        Config.FLY_ENABLED = false
-    end
+    if val then Config.FLY_ENABLED = false end
     upd()
 end
 
 local function setNoFallEnabled(val)
     Config.NOFALL_ENABLED = val
+    if val and typeof(State) == "table" then
+        pcall(applyNoFall, State)
+    end
     upd()
+end
+
+local function setNoClipEnabled(val)
+    Config.NOCLIP_ENABLED = val
+    pcall(setCharCollisions, not val)
+    upd()
+end
+
+local function handleActionOrBind(actionName, toggleFn)
+    if rebindMode then
+        waitingBindAction = actionName
+        upd()
+        return
+    end
+    toggleFn()
 end
 
 closeBtn.Activated:Connect(function()
@@ -674,16 +789,37 @@ miniReopenBtn.Activated:Connect(function()
     setMenuClosed(false)
 end)
 
+menuBindBtn.Activated:Connect(function()
+    waitingBindAction = "MENU"
+    rebindMode = true
+    upd()
+end)
+
 flyToggle.Activated:Connect(function()
-    setFlyEnabled(not Config.FLY_ENABLED)
+    handleActionOrBind("FLY", function() setFlyEnabled(not Config.FLY_ENABLED) end)
 end)
 
 elytraToggle.Activated:Connect(function()
-    setElytraEnabled(not Config.ELYTRA_ENABLED)
+    handleActionOrBind("ELYTRA", function() setElytraEnabled(not Config.ELYTRA_ENABLED) end)
 end)
 
 noFallToggle.Activated:Connect(function()
-    setNoFallEnabled(not Config.NOFALL_ENABLED)
+    handleActionOrBind("NOFALL", function() setNoFallEnabled(not Config.NOFALL_ENABLED) end)
+end)
+
+noClipToggle.Activated:Connect(function()
+    handleActionOrBind("NOCLIP", function() setNoClipEnabled(not Config.NOCLIP_ENABLED) end)
+end)
+
+rebindBtn.Activated:Connect(function()
+    if waitingBindAction then
+        waitingBindAction = nil
+        rebindMode = false
+    else
+        rebindMode = not rebindMode
+        if not rebindMode then waitingBindAction = nil end
+    end
+    upd()
 end)
 
 speedMinus.Activated:Connect(function()
@@ -723,22 +859,39 @@ end)
 
 local hk = UIS.InputBegan:Connect(function(i, gp)
     if gp then return end
-    if i.KeyCode == Enum.KeyCode.F then
+    local k = i.KeyCode
+    if k == Enum.KeyCode.Unknown then return end
+
+    if waitingBindAction then
+        if k ~= Enum.KeyCode.Escape then
+            Keybinds[waitingBindAction] = k
+        end
+        waitingBindAction = nil
+        rebindMode = false
+        upd()
+        return
+    end
+
+    if k == Keybinds.MENU then
+        setMenuClosed(frame.Visible)
+    elseif k == Keybinds.FLY then
         setFlyEnabled(not Config.FLY_ENABLED)
-    elseif i.KeyCode == Enum.KeyCode.G then
+    elseif k == Keybinds.ELYTRA then
         setElytraEnabled(not Config.ELYTRA_ENABLED)
-    elseif i.KeyCode == Enum.KeyCode.N then
+    elseif k == Keybinds.NOFALL then
         setNoFallEnabled(not Config.NOFALL_ENABLED)
+    elseif k == Keybinds.NOCLIP then
+        setNoClipEnabled(not Config.NOCLIP_ENABLED)
     end
 end)
 
 local statusConn = RunService.Heartbeat:Connect(function()
     if not frame.Visible then return end
     local mode = Config.ELYTRA_ENABLED and "ELYTRA" or (Config.FLY_ENABLED and "FLY" or "OFF")
-    status.Text = string.format("mode:%s | nf:%s | hp:%s",
+    status.Text = string.format("mode:%s | nc:%d | menu:%s",
         mode,
-        Config.NOFALL_ENABLED and "ON" or "OFF",
-        tostring(rawget(State, "health")))
+        Config.NOCLIP_ENABLED and Config.NOCLIP_SPEED or 0,
+        keyName(Keybinds.MENU))
 end)
 
 -- =========================================================
@@ -814,6 +967,7 @@ upd()
 -- =========================================================
 _G.__FLY_CLEANUP = function()
     pcall(function() MovementController.tick = origTick end)
+    pcall(function() setCharCollisions(true) end)
     pcall(function() testConn:Disconnect() end)
     pcall(function() statusConn:Disconnect() end)
     pcall(function() hk:Disconnect() end)
@@ -826,4 +980,4 @@ _G.__FLY_CLEANUP = function()
     _G.__FLY_LOADED = false
 end
 
-print("[FLY] v1.6 загружен (Fly + Elytra Fly + NoFall).")
+print("[FLY] v1.9 загружен. Бинд меню по умолчанию: RightShift.")
